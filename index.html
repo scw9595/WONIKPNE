@@ -488,6 +488,30 @@ window.APP_VER = "LGES-v6.6.7";   /* 기기별 버전 확인용 */
   }
 
   window.FBSync = {
+
+    i70Commit: async function(before, out){
+      if(!db||!connected||preSync)throw Error('클라우드에 연결되어 있지 않습니다.');
+      var ks=Object.keys(before), ws=Object.keys(out);
+      if(ks.some(function(k){return queue[k]||origGet(k)!==before[k];}))throw Error('저장 대기 또는 변경된 데이터가 있습니다. 동기화 후 다시 확인해 주세요.');
+      var ref=db.ref(ROOT), keep;
+      var at=now(), by=who();
+      try{
+        await new Promise(function(resolve,reject){keep=function(){resolve();};ref.on('value',keep,reject);});
+        var res=await ref.transaction(function(tree){
+          if(!tree||ks.some(function(k){var b=tree[enc(k)];return queue[k]||(b&&b.del)||((b&&typeof b.v==='string')?b.v:null)!==before[k];}))return;
+          ws.forEach(function(k){tree[enc(k)]={v:out[k],at:at,by:by};});return tree;
+        },undefined,false);
+        if(!res.committed)throw Error('다른 기기에서 같은 데이터를 수정했거나 아직 전송 중입니다. 동기화 후 다시 확인해 주세요.');
+        var stale=false;
+        ws.forEach(function(k){
+          var local=origGet(k);
+          if(queue[k]||stampOf(k)>at||(local!==before[k]&&local!==out[k])){stale=true;return;}
+          if(!applyRemote(k,out[k],at,true))stale=true;
+        });
+        saveStamps();saveTombs();lastPush=Date.now();emit();
+        if(stale)throw Error('클라우드에는 반영됐으나 이 기기 화면을 갱신하지 못했습니다. 재시도 전에 최신 상태를 확인해 주세요.');
+      }finally{if(keep)ref.off('value',keep);}
+    },
     enabled  : function(){ return ready; },
     online   : function(){ return connected; },
     queueSize: function(){ return qsize(); },
@@ -1409,6 +1433,12 @@ button.fb-k{cursor:pointer}button.fb-k:hover{border-color:var(--g3)}
 #offbar{display:none;position:fixed;left:0;right:0;top:0;z-index:9999;background:#C96800;color:#fff;text-align:center;font-size:12.5px;font-weight:600;padding:6px 10px}
 </style><script>/* v6.5 시작 화면: 주소에 화면 지정이 없을 때만 적용 */
 (function(){try{if(!location.hash){var sp=localStorage.getItem("lges_start");if(sp&&/^[a-z]+$/.test(sp))history.replaceState(null,"","#"+sp);}}catch(e){}})();</script>
+
+<style>
+#p-req .i70legacy{display:none!important}
+.i70tool,.i70buttons,.i70top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.i70top{justify-content:space-between}.i70tool{margin:8px 0}.i70tool .btn,.i70tabs .btn,.i70-action{min-height:44px;white-space:normal}.i70tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.i70find{display:grid;gap:4px;margin:8px 0}.i70find input,.i70detail input,.i70detail textarea{width:100%;min-height:44px;font-size:16px;box-sizing:border-box}.i70find input{max-width:480px}.i70list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.i70card{min-width:0;border:1px solid var(--ln);background:var(--card,var(--bg));border-radius:10px;overflow:hidden}.i70card summary{cursor:pointer;display:block;padding:12px;min-height:48px;overflow-wrap:anywhere}.i70card summary::-webkit-details-marker{display:none}.i70card summary .i70top b:before{content:'▸ ';}.i70card[open] summary .i70top b:before{content:'▾ ';}.i70meta,.i70preview{display:block;margin-top:5px}.i70meta{font-size:13px}.i70preview{overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}.i70tag{font-size:12px;font-weight:700;border:1px solid var(--ln);padding:4px 6px;border-radius:4px}.i70tag[data-state=review]{border-color:#b27c28}.i70tag[data-state=done]{border-color:#438563}.i70detail{padding:12px;border-top:1px solid var(--ln);display:grid;gap:10px}.i70detail label{display:grid;gap:4px;font-weight:700}.i70text>div{white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 8px}.i70-busy .i70-action{pointer-events:none;opacity:.55}.i70-worker .i70staff,.i70-worker #side,.i70-worker .scrim,.i70-worker .ham,.i70-worker #denBtn,.i70-worker #thBtn,.i70-worker .hstat,.i70-worker #btab{display:none!important}.i70-worker .wrap{margin-left:0!important;width:100%!important}.i70-worker .app{display:block!important}#i70msg:not(:empty){padding:8px 0;font-weight:650}.i70card[hidden],#i70empty[hidden]{display:none!important}
+@media(max-width:760px){.i70list{grid-template-columns:1fr}.i70tool .btn,.i70buttons .btn{flex:1 1 auto}.i70detail>.i70-action{width:100%}.i70tabs .btn{flex:1 1 calc(50% - 6px)}.i70card summary{padding:12px 10px}.i70detail{padding:10px}#p-req h2{font-size:20px}}
+</style>
 </head><body>
 <div class="app">
 <aside id="side" aria-label="메뉴"><div class="brand"><span class="lg">LG Energy Solution</span><div class="t">대전 고장접수<br>관리 시스템</div><div class="s">Fault Report &amp; Inspection</div></div>
@@ -1449,7 +1479,8 @@ button.fb-k{cursor:pointer}button.fb-k:hover{border-color:var(--g3)}
  </div>
  <div class="mhint muted np">행을 누르면 고장내용·점검내용 전체가 펼쳐집니다. 왼쪽 색 띠: <i class="lg-bad"></i>7일 초과 <i class="lg-warn"></i>4~7일 <i class="lg-ok"></i>3일 이내</div>
  <div class="tw cw"><table id="mt" class="cards mlist"></table></div>
- <div class="selbox np"><b>점검요청 선택 <span id="scnt">0</span>/30</b><div class="chips" id="chips"></div><button class="btn" type="button" onclick="reqPrint()" title="선택한 건 중 인쇄할 건을 골라 출력">인쇄할 건 고르기</button><button class="btn p" onclick="go('req')">▶ 점검요청서로 보내기</button></div>
+ <p class="muted np" id="i70mainmsg" role="status" aria-live="polite"></p>
+ <div class="selbox np"><b>점검요청 선택 <span id="scnt">0</span>/30</b><div class="chips" id="chips"></div><button id="i70send" class="btn p i70-action" type="button" onclick="i70Send()" disabled>점검요청서로 보내기</button></div>
 </section>
 <!-- 접수관리 -->
 <section class="page" id="p-rec">
@@ -1470,11 +1501,19 @@ button.fb-k{cursor:pointer}button.fb-k:hover{border-color:var(--g3)}
 </section>
 <!-- 점검요청서 -->
 <section class="page" id="p-req">
+ <h2>점검요청서</h2>
+ <p class="muted">작업 대기 → 점검·조치 제출 → 담당자 승인 → 완료 및 A/S 이관</p>
+ <div class="i70tool i70staff"><button type="button" class="btn" onclick="i70Link()">외주용 작업 화면 주소 복사</button><button type="button" class="btn" onclick="reqPrint()">인쇄할 건 고르기 / PDF</button><button type="button" class="btn" onclick="go('main')">메인에서 요청 선택</button></div>
+ <div id="i70msg" role="status" aria-live="polite"></div><div id="i70tabs" class="i70tabs"></div>
+ <label class="i70find">작업 검색<input type="search" id="i70q" oninput="i70Filter()" placeholder="TOS번호, 장비명, 위치"></label>
+ <div class="i70list" id="i70list"></div><p class="muted" id="i70empty">표시할 작업이 없습니다.</p>
+<div class="i70legacy" inert aria-hidden="true">
  <h2>점검요청서 <span class="muted" style="font-weight:400">메인화면에서 보낸 건 · 작업자가 점검내용·수리내용·S/N 입력 → 저장하면 메인화면·접수관리에 바로 반영</span></h2>
  <div class="wkbar np" id="wkbar"></div>
  <div class="wkfil np"><div class="seg" id="wkseg"></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="wkq" placeholder="TOS번호·장비·위치 검색" style="width:220px" aria-label="검색"></div><span style="flex:1"></span><div class="wkprog" title="입력됨 + 완료 / 전체"><i id="wkpb"></i></div><span class="muted" id="wkpt"></span><button class="btn p sm" type="button" onclick="reqPrint()">인쇄할 건 고르기 / PDF</button><button class="btn sm" onclick="go('main')">+ 대상 추가 (메인화면)</button></div>
  <div class="wkcards" id="wkcards"></div>
  <div class="mhint muted np" style="margin-top:10px">Ctrl+Enter = 이 건 저장하고 다음 건으로 · Ctrl+S = 저장 안 된 건 모두 저장 · 저장 전 입력값은 이 기기에 임시 보관되어 화면을 나갔다 와도 남아 있습니다.</div>
+</div>
 </section>
 <!-- 작업완료보고서 -->
 <section class="page" id="p-rpt">
@@ -3637,10 +3676,11 @@ function bkApply(){const g=function(id){const e=document.getElementById(id);retu
   const ch=[];if(done!=="-")ch.push("상태 → "+(done||"진행중"));if(done==="완료")ch.push("완료일 → "+(ddv||fd(today()))+" (이미 있는 건은 그대로)");if(by)ch.push("작업자 → "+by);if(cost!=="-")ch.push("비용구분 → "+(cost||"기본"));
   if(insp)ch.push("점검내용"+(keep?" (빈 건만)":""));if(rdone)ch.push("수리내용"+(keep?" (빈 건만)":""));if(mat)ch.push("자재명"+(keep?" (빈 건만)":""));
   if(!ch.length){toast("바꿀 항목을 하나 이상 입력하세요.");return;}
+  if(done==="완료"&&Array.from(RB).some(id=>i70Active(findRec(id)))){toast("외주 요청 건은 점검요청서에서 승인해야 완료할 수 있습니다.");return;}
   const willMv=done==="완료"&&mv;
   if(!confirm(RB.size+"건에 아래 내용을 적용합니다.\n\n- "+ch.join("\n- ")+(willMv?"\n\n완료 건은 A/S리스트로 이관되어 접수관리 목록에서 빠집니다. ('A/S 이관' 탭에서 되돌리기 가능)":"")+"\n\n계속할까요?"))return;
   v62Fresh();let n=0,m=0;const ids=Array.from(RB);
-  ids.forEach(function(id){const r=findRec(id);if(!r||r.asMv)return;
+  ids.forEach(function(id){const r=findRec(id);if(!r||r.asMv||(done==="완료"&&i70Active(r)))return;
     if(done!=="-")r.done=done;
     if(done==="완료"&&!r.ddate)r.ddate=ddv||fd(today());
     if(by){r.as=r.as||{};r.as.AB=by;}
@@ -4444,7 +4484,7 @@ function prtDraw(){const L=wkList(),b=document.getElementById("prtBody");
 function prtTog(id,e){if(PRT.has(id))PRT.delete(id);else PRT.add(id);prtDraw();}
 function prtAll(v){const L=wkList();PRT=new Set(v==="draft"?L.filter(prtFilled).map(function(o){return o.seq;}):(v?L.map(function(o){return o.seq;}):[]));prtDraw();}
 reqPrint=function(){const L=wkList();
-  if(!L.length){alert("인쇄할 건이 없습니다. 메인화면에서 체크박스로 대상 건을 먼저 선택해 주세요.");return;}
+  if(!L.length){alert("인쇄할 건이 없습니다. 메인화면에서 요청을 먼저 보내 주세요.");return;}
   const ids=new Set(L.map(function(o){return o.seq;}));const keep=new Set();PRT.forEach(function(x){if(ids.has(x))keep.add(x);});
   PRT=keep.size?keep:new Set(ids);
   L.forEach(function(o){if(!PRT.has(o.seq)&&!prtSeen.has(o.seq))PRT.add(o.seq);});L.forEach(function(o){prtSeen.add(o.seq);});
@@ -4455,7 +4495,7 @@ function prtGo(){const L=wkList().filter(function(o){return PRT.has(o.seq);});
   const drafts=L.filter(prtDraft).length;
   if(drafts&&!confirm("인쇄할 건 중 저장하지 않은 입력이 "+drafts+"건 있습니다.\n현재 입력 내용으로 출력할까요?\n인쇄해도 메인화면과 접수관리에 저장되지는 않습니다."))return;
   let html=reqPrintHTML(L);
-  html=html.replace("메인화면에서 선택한 전체 대상입니다.","메인화면 선택 건 중 인쇄하기로 고른 "+L.length+"건입니다.");
+  html=html.replace("메인화면에서 선택한 전체 대상입니다.","점검요청서에서 인쇄하기로 고른 "+L.length+"건입니다.");
   if(document.getElementById("prtNP").checked)html=html.replace("</style>","article+article{break-before:page;page-break-before:always}</style>");
   let f=document.getElementById("reqPrintFrame");
   if(!f){f=document.createElement("iframe");f.id="reqPrintFrame";f.setAttribute("title","점검요청서 인쇄");f.style.cssText="position:fixed;width:1px;height:1px;left:-10000px;top:0;border:0";document.body.appendChild(f);}
@@ -5260,5 +5300,155 @@ window.APP_VER="LGES-v6.6.9";
   }
   const oldHdr=hdr;hdr=function(){oldHdr();const x=document.getElementById('sfoot');if(x)x.innerHTML=x.innerHTML.replace(/v[\d.]+ 웹 UI/,'v6.6.9 웹 UI');};try{hdr();}catch(e){}
 })();
+</script>
+<script>
+
+/* v6.7.0 · explicit dispatch, mobile submission, reviewed completion */
+window.APP_VER='LGES-v6.7.0';
+const I70={pick:new Set(),tab:'open',lock:false,msg:'',worker:new URLSearchParams(location.search).get('worker')==='1'};
+const I70Status={open:'작업 대기',review:'승인 대기',done:'완료 · A/S 이관',old:'기존 목록 · 미전송'};
+const i70Rev=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+const I70Txt=(v)=>String(v==null?'':v).trim();
+const I70E=(v)=>esc(v).replace(/'/g,'&#39;');
+function i70State(r){if(r.asMv)return 'done';return r.i70?r.i70.state:'old';}
+function i70Active(r){return !!(r&&r.i70&&!r.asMv&&/^(open|review)$/.test(r.i70.state));}
+function i70Eligible(r){return r&&!r.i70&&!r.asMv&&r.done!=='완료';}
+function i70Store(k,v){try{if(v===undefined)return localStorage.getItem(k)||'';localStorage.setItem(k,v);return true;}catch(e){return v===undefined?'':false;}}
+function i70DraftKey(id){return 'lges_i70_draft_'+id;}
+function i70Draft(id){try{return JSON.parse(i70Store(i70DraftKey(id)))||{};}catch(e){return {};}}
+function i70Value(o,f){const d=i70Draft(o.seq),r=o.r,l=(S.wkd||{})[o.seq]||{};
+  if(d[f]!==undefined)return d[f];if(l[f])return l[f].v;if(r.i70&&r.i70.result&&r.i70.result[f]!==undefined)return r.i70.result[f];
+  return f==='sn'?(r.sn||o.snM||''):(r[f]||o[f]||'');}
+function i70Input(el){const card=el.closest('[data-i70]');const id=card.dataset.i70;
+  const d=i70Draft(id);d[el.name]=el.value;
+  if(el.name==='by')i70Store('lges_i70_by',el.value);
+  if(!i70Store(i70DraftKey(id),JSON.stringify(d)))i70Notice('기기 임시 저장 공간이 부족합니다. 화면을 닫기 전에 내용을 복사해 주세요.');}
+function i70Notice(t){I70.msg=t;const e=document.getElementById('i70msg');if(e)e.textContent=t;const m=document.getElementById('i70mainmsg');if(m)m.textContent=CUR==='main'?t:'';toast(t);}
+function i70Ready(){const f=ldjState();return !!(LDJ_OK&&f&&f.connected&&!f.preSync&&!f.blocked);}
+function i70Current(k){return localStorage.getItem(k);}
+function i70Record(k){let p;try{p=JSON.parse(i70Current(k));}catch(e){}if(!p||!p.r)throw Error('접수 원본을 찾을 수 없습니다. 최신 데이터를 확인해 주세요.');return p;}
+async function i70Action(fn){if(I70.lock)return false;
+  if(!i70Ready()){i70Notice('클라우드 연결과 동기화 상태를 확인한 뒤 다시 시도해 주세요.');return false;}
+  I70.lock=true;document.body.classList.add('i70-busy');i70Notice('클라우드에 저장 중입니다. 화면을 닫지 마세요.');
+  try{await fn();return true;}catch(e){console.warn('점검요청 저장',e);
+    i70Notice(/permission/i.test(String(e.code||e.message))?'Firebase 저장 권한이 없어 반영하지 못했습니다. 관리자에게 규칙을 확인해 주세요.':(e.message||'저장하지 못했습니다.'));return false;
+  }finally{I70.lock=false;document.body.classList.remove('i70-busy');}}
+const i70MainOld=rMain;
+rMain=function(){i70MainOld();document.querySelectorAll('#mt tr.mr').forEach(function(tr){
+  const id=(tr.getAttribute('onclick')||'').match(/mRow\(event,'([^']+)'\)/);if(!id)return;
+  const r=findRec(id[1]),cb=tr.querySelector('input[type=checkbox]');if(!r||!cb)return;
+  const checked=I70.pick.has(r.id)&&i70Eligible(r);cb.checked=checked;cb.disabled=!i70Eligible(r);
+  cb.onchange=null;cb.removeAttribute('onchange');cb.addEventListener('change',function(){togSel(r.id,cb.checked);});tr.classList.toggle('sel',checked);
+  if(r.i70&&tr.children[7])tr.children[7].insertAdjacentHTML('beforeend','<div class="sub">'+I70E(I70Status[i70State(r)]||'')+'</div>');
+  });renderSel();};
+function i70Vis(){return mVisList().filter(o=>i70Eligible(o.r));}
+togSel=function(id,on){if(on&&i70Eligible(findRec(id))){if(I70.pick.size>=30&&!I70.pick.has(id))toast('한 번에 최대 30건까지 선택할 수 있습니다.');else I70.pick.add(id);}else I70.pick.delete(id);rMain();hdr();};
+selAllVisible=function(){i70Vis().forEach(o=>{if(I70.pick.size<30)I70.pick.add(o.seq);});rMain();hdr();};
+clearVisible=function(){i70Vis().forEach(o=>I70.pick.delete(o.seq));rMain();hdr();};
+clearSel=function(){I70.pick.clear();rMain();hdr();};
+renderSel=function(){for(const id of I70.pick)if(!i70Eligible(findRec(id)))I70.pick.delete(id);
+  const btn=document.getElementById('i70send'),all=document.getElementById('mall'),L=i70Vis();
+  document.getElementById('scnt').textContent=I70.pick.size;
+  document.getElementById('chips').textContent=I70.pick.size?'보내기를 눌러야 외주 작업 목록에 표시됩니다.':'체크박스로 보낼 항목을 선택하세요.';
+  if(btn)btn.disabled=!I70.pick.size;
+  if(all){const n=L.filter(o=>I70.pick.has(o.seq)).length;all.disabled=!L.length;all.checked=!!n&&n===L.length;all.indeterminate=!!n&&n!==L.length;all.onchange=function(){if(all.checked)selAllVisible();else clearVisible();};}};
+async function i70Send(){const ids=Array.from(I70.pick);if(!ids.length||I70.worker)return;
+  await i70Action(async function(){const before={},out={};const at=wkNow();
+    ids.forEach(function(id){const k=ldjRid(id);before[k]=i70Current(k);const p=i70Record(k),r=p.r;
+      if(!i70Eligible(r))throw Error('이미 전송되었거나 완료된 건이 있습니다. 목록을 다시 확인해 주세요.');
+      const pending=r.wk&&!r.wk.ok&&I70Txt(r.insp)&&I70Txt(r.rdone);
+      r.i70={state:pending?'review':'open',sentAt:at,rev:i70Rev()};
+      if(pending)r.i70.result={by:r.wk.by||'기존 작업 기록',at:r.wk.at||at,insp:r.insp,rdone:r.rdone,sn:r.sn||''};
+      out[k]=JSON.stringify(p);});
+    await FBSync.i70Commit(before,out);ids.forEach(id=>I70.pick.delete(id));
+    i70Refresh();I70.tab='open';go('req');i70Notice(ids.length+'건을 점검요청서로 보냈습니다.');});}
+function i70Refresh(){S=load();recompute();hdr();if(CUR==='main')rMain();else if(CUR==='req')rReq();}
+function i70Tab(tab){I70.tab=tab;rReq();}
+function i70Cards(){const idset=new Set(S.sel||[]);
+  return C.filter(o=>o.r.i70||(!I70.worker&&idset.has(o.seq))).reverse();}
+wkList=function(){return i70Cards().filter(o=>!I70.worker||o.r.i70);};
+const i70WkVal=wkVal;wkVal=function(r,f){const x=r.i70&&r.i70.result;return x&&x[f]!==undefined?x[f]:i70WkVal(r,f);};
+function i70WorkerURL(){const u=new URL(location.href);u.searchParams.set('worker','1');u.hash='req';return u.href;}
+function i70Link(){const u=i70WorkerURL();if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(u).then(()=>i70Notice('외주용 작업 화면 주소를 복사했습니다.'),()=>prompt('외주용 작업 화면 주소를 복사하세요.',u));else prompt('외주용 작업 화면 주소를 복사하세요.',u);}
+function i70Field(label,name,value,multi,max){const body=multi?'<textarea rows="3" maxlength="'+max+'" name="'+name+'" oninput="i70Input(this)">'+I70E(value)+'</textarea>':'<input type="text" maxlength="'+max+'" name="'+name+'" value="'+I70E(value)+'" oninput="i70Input(this)">';return '<label>'+label+body+'</label>';}
+function i70Card(o){const r=o.r,x=r.i70||{},st=i70State(r),d=x.result||{},id=I70E(o.seq);
+  let h='<details class="i70card" data-i70="'+id+'" data-rev="'+I70E(x.rev||'')+'"><summary><span class="i70top"><b>TOS '+id+' · '+I70E(o.eq||'장비명 없음')+'</b><span class="i70tag" data-state="'+st+'">'+I70Status[st]+'</span></span><span class="i70meta">'+I70E([o.loc,o.ch?'채널 '+o.ch:'',o.rcv?'접수 '+fd(o.rcv):''].filter(Boolean).join(' · '))+'</span><span class="i70preview">고장: '+I70E(o.cont||'미기재')+'</span></summary><div class="i70detail">';
+  h+='<div class="i70text"><b>고장내용</b><div>'+I70E(o.cont||'미기재')+'</div></div>';
+  if(st==='open'){
+    const draft=i70Draft(o.seq);const by=draft.by!==undefined?draft.by:(i70Store('lges_i70_by')||d.by||S.wkBy||'');
+    h+=i70Field('작업자 이름 (필수)','by',by,false,60)+i70Field('점검내용 (필수)','insp',i70Value(o,'insp'),true,4000)+i70Field('조치내용 (필수)','rdone',i70Value(o,'rdone'),true,4000)+i70Field('S/N (선택)','sn',i70Value(o,'sn'),false,100);
+    if(x.returnNote)h+='<div class="i70text"><b>보완 요청</b><div>'+I70E(x.returnNote)+'</div></div>';
+    h+='<p class="muted">입력은 이 기기에 임시 보관됩니다. 제출한 뒤에는 담당자의 승인을 기다려 주세요.</p><button type="button" class="btn p i70-action" onclick="i70Submit(this)">점검·조치 내용 제출</button>';
+  }else if(st==='review'||st==='done'){
+    h+='<div class="i70text"><b>작업자 · 제출 시각</b><div>'+I70E([d.by,d.at].filter(Boolean).join(' · ')||'기존 완료 기록')+'</div><b>점검내용</b><div>'+I70E(d.insp||o.insp||'미기재')+'</div><b>조치내용</b><div>'+I70E(d.rdone||o.rdone||'미기재')+'</div><b>S/N</b><div>'+I70E(d.sn||r.sn||o.snM||'미기재')+'</div></div>';
+    if(st==='review'&&!I70.worker)h+='<label>승인자 이름<input name="approver" maxlength="60" oninput="i70Store(\'lges_i70_approver\',this.value)" value="'+I70E(i70Store('lges_i70_approver'))+'"></label><div class="i70buttons"><button type="button" class="btn p i70-action" onclick="i70Approve(this)">승인 · 완료 및 A/S 이관</button><button type="button" class="btn i70-action" onclick="i70Return(this)">보완 요청</button></div>';
+    if(st==='done')h+='<div class="muted">'+I70E([x.approver?'승인: '+x.approver:'',r.ddate?'완료일: '+r.ddate:''].filter(Boolean).join(' · '))+'</div>';
+  }else h+='<p>기존 버전에서 선택한 건입니다. 메인화면에서 다시 선택해 보내면 외주용 화면에 표시됩니다.</p>';
+  return h+'</div></details>';}
+function i70Filter(){const q=I70Txt(document.getElementById('i70q').value).toLowerCase();
+  document.querySelectorAll('#i70list .i70card').forEach(function(el){const o=C.find(o=>o.seq===el.dataset.i70);el.hidden=!!q&&!(o&&[o.seq,o.eq,o.loc,o.cont].join(' ').toLowerCase().includes(q));});
+  const e=document.getElementById('i70empty');if(e)e.hidden=!!document.querySelector('#i70list .i70card:not([hidden])');}
+rReq=function(){const list=document.getElementById('i70list');if(!list)return;
+  const open=new Set(Array.from(list.querySelectorAll('details[open]')).map(el=>el.dataset.i70));const L=i70Cards();
+  const tabs=I70.worker?['open','review','done']:['open','review','done','old'];
+  document.getElementById('i70tabs').innerHTML=tabs.map(t=>'<button type="button" class="btn '+(t===I70.tab?'p':'')+'" onclick="i70Tab(\''+t+'\')" aria-pressed="'+(t===I70.tab)+'">'+I70Status[t]+' '+L.filter(o=>i70State(o.r)===t).length+'</button>').join('');
+  list.innerHTML=L.filter(o=>i70State(o.r)===I70.tab).map(i70Card).join('');
+  list.querySelectorAll('details').forEach(el=>{if(open.has(el.dataset.i70))el.open=true;});
+  document.getElementById('i70msg').textContent=I70.msg;i70Filter();};
+function i70CardFor(btn){return btn.closest('[data-i70]');}
+function i70Read(o,n){const e=o.querySelector('[name="'+n+'"]');return I70Txt(e&&e.value);}
+function i70Fresh(k,expect){const p=i70Record(k);if(p.r.asMv||p.r.done==='완료'||i70State(p.r)!==expect)throw Error('이 건의 상태가 바뀌었습니다. 목록을 다시 확인해 주세요.');return p;}
+async function i70Submit(btn){const el=i70CardFor(btn),id=el.dataset.i70;
+  const d={by:i70Read(el,'by'),insp:i70Read(el,'insp'),rdone:i70Read(el,'rdone'),sn:i70Read(el,'sn'),at:wkNow()};
+  if(!d.by||!d.insp||!d.rdone){i70Notice('작업자 이름, 점검내용, 조치내용을 모두 입력해 주세요.');return;}
+  const shown=el.dataset.rev;
+  if(I70.lock)return;const fields=Array.from(el.querySelectorAll('input,textarea'));fields.forEach(e=>{e.readOnly=true;});
+  try{await i70Action(async function(){const k=ldjRid(id),raw=i70Current(k),p=i70Fresh(k,'open');
+    if(I70Txt(p.r.i70.rev)!==shown)throw Error('요청이 변경되었습니다. 목록을 다시 확인해 주세요.');
+    p.r.i70.state='review';p.r.i70.result=d;p.r.i70.rev=i70Rev();
+    await FBSync.i70Commit({[k]:raw},{[k]:JSON.stringify(p)});
+    i70Store(i70DraftKey(id),'{}');if(S.wkd){delete S.wkd[id];wkLocal();}
+    I70.tab='review';i70Refresh();i70Notice('작업 결과를 제출했습니다. 담당자 승인 전에는 완료 처리되지 않습니다.');});}finally{fields.forEach(e=>{e.readOnly=false;});}}
+async function i70Return(btn){if(I70.worker)return;const el=i70CardFor(btn),id=el.dataset.i70,seen=el.dataset.rev;
+  const note=I70Txt(prompt('외주 작업자에게 전달할 보완 내용을 입력하세요.'));if(!note)return;
+  await i70Action(async function(){const k=ldjRid(id),raw=i70Current(k),p=i70Fresh(k,'review');
+    if(I70Txt(p.r.i70.rev)!==seen)throw Error('제출 내용이 변경되었습니다. 다시 확인해 주세요.');
+    p.r.i70.state='open';p.r.i70.rev=i70Rev();p.r.i70.returnNote=note.slice(0,1000);
+    await FBSync.i70Commit({[k]:raw},{[k]:JSON.stringify(p)});I70.tab='open';i70Refresh();i70Notice('보완 요청을 보냈습니다.');});}
+function i70MakeAS(r,h,c,recs){const m=asMvRow(calc(r));const u=String(m.v[AC('U')]||'');
+  const linked=recs.some(o=>o.id!==r.id&&o.asMv&&o.asMv.w===m.w&&o.asMv.u===u);
+  const matches=[];h.forEach((v,i)=>{if(asWkRaw(v)===m.w&&String(v[AC('U')]||'')===u)matches.push(i);});
+  if(linked||matches.length>1||(matches.length&&(!m.sn||!u)))throw Error('같은 S/N·접수일·고장내용의 A/S 이력이 중복됩니다. 기존 행을 확인한 뒤 승인해 주세요.');
+  let index=matches.length?matches[0]:-1;const isNew=index<0;
+  if(isNew){index=h.length;h.push(m.v);}else{const v=h[index];for(let j=0;j<42;j++)if(!I70Txt(v[j])&&I70Txt(m.v[j]))v[j]=m.v[j];}
+  const ak='a:'+r.id,hk='h:'+index;if(c[ak]){if(!c[hk])c[hk]=c[ak];delete c[ak];}
+  r.asMv={at:r.ddate,w:m.w,u:u,n:isNew};return index;}
+async function i70Approve(btn){if(I70.worker)return;const el=i70CardFor(btn),id=el.dataset.i70,by=i70Read(el,'approver');
+  if(!by){i70Notice('승인자 이름을 입력해 주세요.');return;}
+  const seen=el.dataset.rev;
+  if(!confirm('TOS '+id+'의 작업 결과를 승인하고 완료 처리하여 A/S리스트에 반영할까요?'))return;
+  await i70Action(async function(){const k=ldjRid(id),ak=LDJ+'as',raw=i70Current(k),asRaw=i70Current(ak),p=i70Fresh(k,'review'),r=p.r,d=r.i70.result||{};
+    if(I70Txt(r.i70.rev)!==seen||!I70Txt(d.insp)||!I70Txt(d.rdone))throw Error('제출 내용이 변경되었거나 비어 있습니다. 다시 확인해 주세요.');
+    const A=JSON.parse(asRaw);if(!A||!Array.isArray(A.h))throw Error('A/S리스트 원본을 확인할 수 없어 승인을 중단했습니다.');
+    const before={[k]:raw,[ak]:asRaw};[LDJ+'master',LDJ+'cfg'].forEach(x=>{before[x]=i70Current(x);if(LDJ_LAST[x]!==before[x])throw Error('장비마스터 또는 설정이 변경됐습니다. 동기화 후 다시 확인해 주세요.');});
+    r.insp=d.insp;r.rdone=d.rdone;if(d.sn)r.sn=d.sn;r.done='완료';r.ddate=fd(today());
+    r.wk={by:d.by,at:d.at,f:d.sn?['insp','rdone','sn']:['insp','rdone'],ok:true,okAt:wkNow()};
+    r.i70.state='done';r.i70.approver=by;r.i70.approvedAt=wkNow();const index=i70MakeAS(r,A.h,A.c||(A.c={}),S.recs);
+    await FBSync.i70Commit(before,{[k]:JSON.stringify(p),[ak]:JSON.stringify(A)});
+    i70Store('lges_i70_approver',by);I70.tab='done';i70Refresh();i70Notice('승인 완료 · A/S리스트 '+(index+2)+'행에 반영했습니다.');});}
+const i70RecSave=rpSave;rpSave=function(){rpFlush();const r=findRec(RD?RD.id:RSEL);
+  if(i70Active(r)&&((RD&&RD.f&&RD.f.done==='완료')||r.done==='완료')){i70Notice('외주 요청 건은 점검요청서에서 승인해야 완료할 수 있습니다.');return false;}return i70RecSave.apply(this,arguments);};
+const i70Auto=asAutoList;asAutoList=function(){return i70Auto().filter(x=>!i70Active(findRec(x.id)));};
+const i70LegacySave=wkSave;wkSave=function(){if(CUR==='req'){i70Notice('각 카드의 점검·조치 내용 제출 버튼을 사용해 주세요.');return false;}return i70LegacySave.apply(this,arguments);};
+const i70WkOk=wkOk;wkOk=function(id){if(i70Active(findRec(id))){i70Notice('점검요청서에서 제출 내용을 확인하고 승인해 주세요.');return;}return i70WkOk(id);};
+const i70OldFlow=flStage;flStage=function(o){const r=o.r;if(i70Active(r))return r.i70.state==='review'?'wk':'req';if(!r.i70&&(S.sel||[]).includes(r.id)){const legacy=S.sel;try{S.sel=[];return i70OldFlow(o);}finally{S.sel=legacy;}}return i70OldFlow(o);};
+const i70Hdr=hdr;hdr=function(){i70Hdr();const f=document.getElementById('sfoot'),x=document.getElementById('hdr'),n=document.getElementById('nb-req');
+  if(f)f.innerHTML=f.innerHTML.replace(/v[\d.]+ 웹 UI/,'v6.7.0 웹 UI');if(x)x.textContent=x.textContent.replace(/요청 선택 \d+건/,'전송 선택 '+I70.pick.size+'건');
+  if(n){const k=S.recs.filter(r=>i70Active(r)&&r.i70.state==='review').length;n.textContent=k||'';n.title='승인 대기 '+k+'건';}};
+const i70ReqNav=go;go=function(page){return i70ReqNav(I70.worker?'req':page);};
+// The old navigation prompt must not invoke the old bulk save for drafts on this screen.
+wkDraftN=function(){return 0;};
+if(I70.worker){document.body.classList.add('i70-worker');go('req');}else if(CUR==='req')rReq();else if(CUR==='main')rMain();hdr();
+
 </script>
 </body></html>
